@@ -303,6 +303,39 @@
       </form>
 
       <section class="card">
+        <h2>Import credit card CSV</h2>
+        <p style="color: var(--text-muted); font-size: 0.875rem; margin-bottom: 1rem;">Choose columns and review transactions before sending them to Google Sheets. Your file stays in this browser.</p>
+        <div class="form-group">
+          <label for="csv-file">CSV file</label>
+          <input id="csv-file" type="file" accept=".csv,text/csv" />
+        </div>
+        <div id="csv-options" class="hidden">
+          <div class="form-group"><label for="csv-date">Date column</label><select id="csv-date"></select></div>
+          <div class="form-group"><label for="csv-description">Description column</label><select id="csv-description"></select></div>
+          <div class="form-group"><label for="csv-amount">Amount column</label><select id="csv-amount"></select></div>
+          <div class="form-group">
+            <label for="csv-date-format">Date format for numeric dates</label>
+            <select id="csv-date-format"><option value="">Choose a format</option><option value="mdy">Month / day / year</option><option value="dmy">Day / month / year</option></select>
+          </div>
+          <div class="form-group">
+            <label for="csv-sign">Amount sign for purchases</label>
+            <select id="csv-sign"><option value="">Choose a sign</option><option value="positive">Positive</option><option value="negative">Negative</option></select>
+          </div>
+          <div class="form-group"><label for="csv-category">Category for imported transactions</label><select id="csv-category"></select></div>
+          <button type="button" class="btn secondary" id="csv-preview-btn">Preview transactions</button>
+        </div>
+        <div id="csv-result" aria-live="polite" style="margin-top: 1rem;"></div>
+        <div id="csv-review" class="hidden">
+          <p style="color: var(--text-muted); font-size: 0.875rem; margin: 1rem 0;">Credits, possible duplicates, and repaired rows are unchecked. Select refunds to record them as negative expenses; leave card payments unchecked to avoid counting them as spending. Review categories before sending.</p>
+          <div class="log-table-wrap"><table class="log-table">
+            <thead><tr><th>Import</th><th>Date</th><th>Description</th><th>Expense</th><th>Category</th><th>Review</th></tr></thead>
+            <tbody id="csv-preview-body"></tbody>
+          </table></div>
+          <button type="button" class="btn" id="csv-import-btn">Send selected transactions</button>
+        </div>
+      </section>
+
+      <section class="card">
         <h2>Transaction Log</h2>
         <div class="log-table-wrap">
           <table class="log-table">
@@ -364,6 +397,7 @@
   </main>
 
   <script src="tx-utils.js"></script>
+  <script src="csv-import.js"></script>
   <script>
     const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyulEmg-gesuCE_5S4jeeOr0kXk2-YZmrTietxFd0mXyAW-NnAhVmBfoIioyr1Dex7rEg/exec";
 
@@ -373,6 +407,9 @@
     let transactions = [];
     let editingTransactionId = null;
     let sheetTransactions = [];
+    let sheetLoaded = false;
+    let sheetLoading = false;
+    let importInProgress = false;
 
     const statusMsg = document.getElementById('status-msg');
     const submitBtn = document.getElementById('submit-btn');
@@ -394,18 +431,26 @@
     }
 
     async function loadDataFromSheet() {
+      if (importInProgress || sheetLoading) {
+        showStatus('Wait for the current import or sync to finish before refreshing.', 5000);
+        return;
+      }
       if (!SCRIPT_URL || SCRIPT_URL.includes("YOUR_DEPLOYED_WEB_APP_URL_HERE")) {
         showStatus("⚠️ Please add your Apps Script URL to index.html", 0);
         return;
       }
 
       showStatus("Syncing with Google Sheets...", 0);
+      sheetLoading = true;
+      sheetLoaded = false;
+      clearCsvPreview();
 
       try {
         const response = await fetch(SCRIPT_URL);
         const result = await response.json();
 
         if (result.status === 'success') {
+          sheetLoaded = true;
           sheetTransactions = assignDisplayOrders(result.transactions || []);
           transactions = ensureDisplayOrders(applyTransactionEdits(sheetTransactions));
           budgets = result.budgets || {};
@@ -419,6 +464,8 @@
       } catch (err) {
         console.error("Fetch error:", err);
         showStatus("⚠️ Connection error. Couldn't fetch data.", 4000);
+      } finally {
+        sheetLoading = false;
       }
     }
 
@@ -427,6 +474,14 @@
       select.innerHTML = '';
 
       const categories = Object.keys(budgets);
+      const importSelect = document.getElementById('csv-category');
+      importSelect.innerHTML = '';
+      categories.forEach(cat => {
+        const opt = document.createElement('option');
+        opt.value = cat;
+        opt.textContent = cat;
+        importSelect.appendChild(opt);
+      });
       if (categories.length === 0) {
         select.innerHTML = '<option value="">No categories found</option>';
         return;
@@ -443,6 +498,7 @@
       incomeOpt.value = "Income";
       incomeOpt.textContent = "Income";
       select.appendChild(incomeOpt);
+
     }
 
     function parseTxDate(value) {
@@ -498,8 +554,180 @@
       return list.reduce((max, tx) => Math.max(max, Number(tx.logOrder)), 0) + 1;
     }
 
+    let csvRows = null;
+    let csvPreview = [];
+    let csvFileVersion = 0;
+    const csvResult = document.getElementById('csv-result');
+    const csvReview = document.getElementById('csv-review');
+    const csvFile = document.getElementById('csv-file');
+
+    function clearCsvPreview() {
+      csvPreview = [];
+      csvReview.classList.add('hidden');
+      csvResult.textContent = '';
+    }
+
+    csvFile.addEventListener('change', async () => {
+      const version = ++csvFileVersion;
+      csvRows = null;
+      clearCsvPreview();
+      document.getElementById('csv-options').classList.add('hidden');
+      const file = csvFile.files[0];
+      if (!file) return;
+      if (file.size > 5 * 1024 * 1024) {
+        csvResult.textContent = 'File is too large (maximum 5 MB).';
+        return;
+      }
+      try {
+        const rows = parseCsv(await file.text());
+        if (version !== csvFileVersion) return;
+        csvRows = rows;
+        const headers = rows[0];
+        const fields = [
+          ['csv-date', ['transaction date', 'date']],
+          ['csv-description', ['description', 'merchant', 'note']],
+          ['csv-amount', ['amount']]
+        ];
+        fields.forEach(([id, names]) => {
+          const select = document.getElementById(id);
+          select.innerHTML = '<option value="">Choose a column</option>';
+          headers.forEach((header, index) => {
+            const option = document.createElement('option');
+            option.value = String(index);
+            option.textContent = header.trim() || `Column ${index + 1}`;
+            select.appendChild(option);
+          });
+          const match = names.map(name => headers.findIndex(header => header.trim().toLowerCase() === name)).find(index => index >= 0);
+          if (match !== undefined) select.value = String(match);
+        });
+        document.getElementById('csv-date-format').value = '';
+        document.getElementById('csv-sign').value = '';
+        document.getElementById('csv-options').classList.remove('hidden');
+        csvResult.textContent = `${rows.length - 1} transaction rows found.`;
+      } catch (error) {
+        if (version === csvFileVersion) csvResult.textContent = `Could not read CSV: ${error.message}`;
+      }
+    });
+
+    document.querySelectorAll('#csv-options select').forEach(select => select.addEventListener('change', clearCsvPreview));
+
+    document.getElementById('csv-preview-btn').addEventListener('click', () => {
+      clearCsvPreview();
+      if (!sheetLoaded || sheetLoading) {
+        csvResult.textContent = 'Wait for a successful sheet sync before previewing.';
+        return;
+      }
+      const dateColumn = document.getElementById('csv-date').value;
+      const descriptionColumn = document.getElementById('csv-description').value;
+      const amountColumn = document.getElementById('csv-amount').value;
+      const dateFormat = document.getElementById('csv-date-format').value;
+      const sign = document.getElementById('csv-sign').value;
+      const category = document.getElementById('csv-category').value;
+      if (!csvRows || [dateColumn, descriptionColumn, amountColumn, dateFormat, sign, category].some(value => !value)) {
+        csvResult.textContent = 'Choose each column, date format, purchase sign, and category first.';
+        return;
+      }
+      if (new Set([dateColumn, descriptionColumn, amountColumn]).size !== 3) {
+        csvResult.textContent = 'Choose a different column for date, description, and amount.';
+        return;
+      }
+      const categories = Object.keys(budgets);
+      const categoryColumn = csvRows[0].findIndex(header => header.trim().toLowerCase() === 'category');
+      const existing = new Set([...sheetTransactions, ...transactions].map(importMatchKey).filter(Boolean));
+      const seen = new Set();
+      let invalid = 0;
+      csvPreview = csvRows.slice(1).map((row, index) => {
+        const date = parseImportDate(row[dateColumn], dateFormat);
+        const amount = parseImportAmount(row[amountColumn]);
+        const note = row[descriptionColumn].trim();
+        if (!date || amount === null || !note) {
+          invalid += 1;
+          return { error: true, rowNumber: index + 1 };
+        }
+        const tx = { type: 'Expense', date, amount: sign === 'positive' ? amount : -amount, note, category };
+        const sourceCategory = categoryColumn >= 0 ? row[categoryColumn].trim().toLowerCase() : '';
+        tx.category = categories.find(cat => cat.trim().toLowerCase() === sourceCategory) || category;
+        const key = importMatchKey(tx);
+        const duplicate = existing.has(key) || seen.has(key);
+        seen.add(key);
+        return { tx, duplicate, repaired: Boolean(row.repaired), rowNumber: index + 1 };
+      });
+      const body = document.getElementById('csv-preview-body');
+      body.innerHTML = csvPreview.map((item, index) => {
+        if (item.error) return `<tr><td colspan="6">Transaction row ${item.rowNumber}: invalid date, amount, or description; not importable.</td></tr>`;
+        const { tx } = item;
+        const warnings = [tx.amount < 0 ? 'Credit' : '', item.duplicate ? 'Possible duplicate' : '', item.repaired ? 'Repaired unquoted comma; verify description' : ''].filter(Boolean).join('; ');
+        const categoryOptions = categories.map(cat => `<option value="${escapeHTML(cat)}"${cat === tx.category ? ' selected' : ''}>${escapeHTML(cat)}</option>`).join('');
+        return `<tr>
+          <td data-label="Import"><input type="checkbox" class="csv-row-check" data-index="${index}" aria-label="Import transaction row ${item.rowNumber}" ${warnings ? '' : 'checked'}></td>
+          <td data-label="Date">${escapeHTML(tx.date)}</td><td data-label="Description">${escapeHTML(tx.note)}</td>
+          <td data-label="Expense">$${tx.amount.toFixed(2)}</td>
+          <td data-label="Category"><select class="csv-row-category" aria-label="Category for transaction row ${item.rowNumber}">${categoryOptions}</select></td>
+          <td data-label="Review">${escapeHTML(warnings || '—')}</td></tr>`;
+      }).join('');
+      csvResult.textContent = `${csvPreview.length - invalid} valid rows; ${invalid} invalid rows cannot be imported.`;
+      csvReview.classList.remove('hidden');
+    });
+
+    document.getElementById('csv-import-btn').addEventListener('click', async () => {
+      if (!sheetLoaded || sheetLoading || submitBtn.disabled) {
+        csvResult.textContent = 'Wait for a successful sheet sync and any transaction save before importing.';
+        return;
+      }
+      const selected = Array.from(document.querySelectorAll('.csv-row-check:checked')).map(check => ({
+        ...csvPreview[Number(check.dataset.index)].tx,
+        category: check.closest('tr').querySelector('.csv-row-category').value
+      }));
+      if (!selected.length) {
+        csvResult.textContent = 'Select at least one transaction to import.';
+        return;
+      }
+      if (!confirm(`Send ${selected.length} selected transactions to Google Sheets? The sheet cannot confirm individual saves; check it before retrying.`)) return;
+      importInProgress = true;
+      const controls = Array.from(document.querySelectorAll('#csv-file, #csv-options select, #csv-preview-btn, #csv-review input, #csv-review select, #csv-import-btn'));
+      controls.forEach(control => { control.disabled = true; });
+      let sent = 0;
+      let failed = false;
+      try {
+        for (const entry of selected) {
+          csvResult.textContent = `Sending ${sent + 1} of ${selected.length}...`;
+          await fetch(SCRIPT_URL, {
+            method: 'POST',
+            mode: 'no-cors',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(entry)
+          });
+          const signature = getTxSignature(entry);
+          const occurrence = sheetTransactions.reduce((count, tx) => count + (getTxSignature(tx) === signature ? 1 : 0), 0) + 1;
+          const newEntry = { ...entry, id: `tx-${simpleHash(signature)}-${occurrence}`, logOrder: nextLogOrder(sheetTransactions) };
+          sheetTransactions.push(newEntry);
+          transactions.push(newEntry);
+          sent += 1;
+        }
+      } catch (error) {
+        failed = true;
+        console.error('CSV import request failed:', error);
+      } finally {
+        importInProgress = false;
+        controls.forEach(control => { control.disabled = false; });
+        csvReview.classList.add('hidden');
+        csvRows = null;
+        csvFile.value = '';
+        document.getElementById('csv-options').classList.add('hidden');
+        renderDashboard();
+        renderTransactionLog();
+        csvResult.textContent = failed
+          ? `Stopped after ${sent} requests. The failed request may also have reached the sheet. Check the sheet before retrying.`
+          : `${sent} requests sent. The sheet did not confirm individual saves; check it before retrying.`;
+      }
+    });
+
     document.getElementById('tx-form').addEventListener('submit', async (e) => {
       e.preventDefault();
+      if (importInProgress) {
+        showStatus('Wait for the import to finish before saving.', 5000);
+        return;
+      }
       const wasEditing = Boolean(editingTransactionId);
       let saveSucceeded = false;
       submitBtn.disabled = true;
