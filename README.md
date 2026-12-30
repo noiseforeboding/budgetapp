@@ -10,6 +10,7 @@ table is supported. Transactions default to Uncategorized; choose another
 default or review and change individual categories. Invalid rows cannot be
 imported. Credits and descriptions repaired from unquoted commas are unchecked for review. Refunds
 can be imported as negative expenses; leave card payments unchecked.
+Select all includes credits and repaired rows; duplicates remain unselectable.
 Transactions with the same calendar date, note (ignoring case and surrounding
 whitespace), and amount are skipped even if their categories differ. The sheet
 API does not expose a time of day. Distinct purchases sharing those three fields
