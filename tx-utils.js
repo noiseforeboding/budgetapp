@@ -1,5 +1,34 @@
 const TRANSACTION_EDIT_KEY = 'transactionEdits';
 
+function parseTxDate(value) {
+  if (!value) return null;
+  if (value instanceof Date && !isNaN(value)) return value;
+
+  const s = String(value).trim();
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  if (m) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+
+  const d = new Date(s);
+  return isNaN(d.getTime()) ? null : d;
+}
+
+function formatLogDate(value) {
+  const date = parseTxDate(value);
+  return date ? date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : (value || '-');
+}
+
+function dateInputValue(value) {
+  const date = parseTxDate(value);
+  if (!date) return '';
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
+function getExpenseCategories(budgets) {
+  const budgetCategories = Object.keys(budgets);
+  const uncategorized = budgetCategories.find(cat => cat.trim().toLowerCase() === 'uncategorized') || 'Uncategorized';
+  return [uncategorized, ...budgetCategories.filter(cat => cat.trim().toLowerCase() !== 'uncategorized')];
+}
+
 function simpleHash(value) {
   let hash = 0;
   const str = String(value || '');
@@ -31,6 +60,13 @@ function normalizeTx(raw) {
   };
 }
 
+function sameTransactionFields(a, b) {
+  const left = normalizeTx(a);
+  const right = normalizeTx(b);
+  return left.date === right.date && left.type === right.type &&
+    left.category === right.category && left.amount === right.amount && left.note === right.note;
+}
+
 function assignTransactionIds(list) {
   const seen = new Map();
   return list.map((raw) => {
@@ -40,6 +76,7 @@ function assignTransactionIds(list) {
     seen.set(signature, occurrence);
     return {
       ...tx,
+      sheetRow: Number.isInteger(raw.sheetRow) && raw.sheetRow >= 2 ? raw.sheetRow : null,
       id: `tx-${simpleHash(signature)}-${occurrence}`
     };
   });
@@ -63,4 +100,8 @@ function saveTransactionState(state) {
 function applyTransactionEdits(list) {
   const { edits } = loadTransactionState();
   return list.map(tx => (edits[tx.id] ? { ...tx, ...edits[tx.id] } : tx));
+}
+
+if (typeof module !== 'undefined') {
+  module.exports = { formatLogDate, dateInputValue, getExpenseCategories, sameTransactionFields, assignTransactionIds };
 }
