@@ -70,3 +70,16 @@ test('preserves append support and rejects invalid updates', () => {
   assert.equal(api.post({ action: 'update', sheetRow: 999, expected: entry, transaction: entry }).status, 'error');
   assert.equal(api.rows.length, 4);
 });
+
+test('import atomically skips matching date, note, and amount regardless of category', () => {
+  const api = setup();
+  assert.equal(api.get().duplicateSafeImports, 1);
+  const original = { date: '2026-12-28', type: 'Expense', amount: 12.34, category: 'Other', note: ' old ' };
+  assert.equal(api.post({ action: 'import', transaction: original }).status, 'duplicate');
+  assert.equal(api.rows.length, 3);
+  const differentAmount = { ...original, amount: 12.35 };
+  assert.equal(api.post({ action: 'import', transaction: differentAmount }).status, 'success');
+  assert.equal(api.post({ action: 'import', transaction: differentAmount }).status, 'duplicate');
+  assert.equal(api.rows.length, 4);
+  assert.equal(api.post({ action: 'import', transaction: { ...original, note: '' } }).status, 'error');
+});

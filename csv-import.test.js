@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { parseCsv, parseImportDate, parseImportAmount, importMatchKey } = require('./csv-import.js');
+const { parseCsv, parseImportDate, parseImportAmount, importMatchKey, filterNewTransactions } = require('./csv-import.js');
 
 test('parses quoted CSV fields, escaped quotes, and embedded newlines', () => {
   const rows = parseCsv('\uFEFFDate,Description,Amount\r\n2026-01-02,"Store, ""Main""\nbranch",12.34\r\n');
@@ -32,9 +32,21 @@ test('validates signed amounts without silently changing malformed values', () =
   assert.equal(parseImportAmount('1.234'), null);
 });
 
-test('compares possible duplicates without depending on category', () => {
+test('matches date, note and amount without depending on category', () => {
+  const base = { date: '2026-01-02', amount: 12.5, note: 'Store', category: 'Food' };
   assert.equal(
     importMatchKey({ date: '01/02/2026', amount: 12.5, note: ' Store ', category: 'Food' }),
     importMatchKey({ date: '2026-01-02T00:00:00.000Z', amount: 12.5, note: 'store', category: 'Other' })
   );
+  assert.notEqual(importMatchKey(base), importMatchKey({ ...base, amount: 12.51 }));
+  assert.notEqual(importMatchKey(base), importMatchKey({ ...base, note: 'Other' }));
+  assert.notEqual(importMatchKey(base), importMatchKey({ ...base, date: '2026-01-03' }));
+  assert.equal(importMatchKey({ ...base, note: '' }), '');
+});
+
+test('skips matches already in the sheet and repeated selected rows', () => {
+  const existing = { date: '2026-01-02', amount: 12.5, note: 'Store', category: 'Food' };
+  const fresh = { date: '2026-01-03', amount: 12.5, note: 'Store', category: 'Food' };
+  assert.deepEqual(filterNewTransactions([{ ...existing, category: 'Other' }, fresh, { ...fresh }, { ...fresh, amount: 13 }], [existing]),
+    [fresh, { ...fresh, amount: 13 }]);
 });

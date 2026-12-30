@@ -57,6 +57,12 @@ function literalText(value) {
   return value.startsWith('=') ? "'" + value : value;
 }
 
+function importMatchKey(tx) {
+  const note = String(tx.note || '').trim().toLowerCase();
+  const amount = Number(tx.amount);
+  return tx.date && note && Number.isFinite(amount) ? JSON.stringify([tx.date, note, amount.toFixed(2)]) : '';
+}
+
 function doGet() {
   const lock = LockService.getScriptLock();
   try {
@@ -84,7 +90,7 @@ function doGet() {
       const type = typeIndex >= 0 ? String(row[typeIndex] || '').trim() : '';
       if (category && (!type || type.toLowerCase() === 'expense')) budgets[category] = Number(row[amountIndex] || 0);
     });
-    return jsonOutput({ status: 'success', transactionUpdates: 1, transactions, budgets });
+    return jsonOutput({ status: 'success', transactionUpdates: 1, duplicateSafeImports: 1, transactions, budgets });
   } catch (err) {
     return jsonOutput({ status: 'error', message: err.message || String(err) });
   } finally {
@@ -101,8 +107,9 @@ function doPost(e) {
     const payload = JSON.parse(e.postData.contents || '{}');
     const values = sheet.getDataRange().getValues();
     const columns = txColumns(values[0] || []);
-    if (payload.action && payload.action !== 'update') throw new Error('Unknown action');
-    const transaction = validatedTransaction(payload.action === 'update' ? payload.transaction : payload, columns.note);
+    if (payload.action && !['update', 'import'].includes(payload.action)) throw new Error('Unknown action');
+    const transaction = validatedTransaction(payload.action ? payload.transaction : payload, columns.note);
+    if (payload.action === 'import' && !transaction.note) throw new Error('Imported transactions require a note');
     let row;
     if (payload.action === 'update') {
       row = payload.sheetRow;
@@ -111,6 +118,12 @@ function doPost(e) {
         throw new Error('Transaction changed; refresh before editing');
       }
     } else {
+      if (payload.action === 'import' && values.slice(1).some(existing =>
+        existing.some(cell => cell !== '' && cell !== null) &&
+        importMatchKey(transaction) && importMatchKey(readTransaction(existing, columns)) === importMatchKey(transaction)
+      )) {
+        return jsonOutput({ status: 'duplicate' });
+      }
       row = sheet.getLastRow() + 1;
     }
 
