@@ -44,7 +44,7 @@
       color: var(--text-muted);
     }
 
-    main { max-width: 500px; margin: 1rem auto; padding: 0 1rem; }
+    main { max-width: 900px; margin: 1rem auto; padding: 0 1rem; }
 
     .card {
       background: rgba(17,24,39,0.9);
@@ -99,6 +99,7 @@
       width: 100%;
       border-collapse: collapse;
       font-size: 0.92rem;
+      overflow-wrap: anywhere;
     }
     .log-table th, .log-table td {
       text-align: left;
@@ -182,26 +183,7 @@
 
     .hidden { display: none; }
 
-    @media (max-width: 640px) {
-      .metrics-grid { grid-template-columns: 1fr; }
-      .form-actions {
-        flex-direction: column;
-      }
-      .form-actions .btn {
-        width: 100%;
-      }
-      #submit-btn {
-        position: sticky;
-        bottom: 0.75rem;
-        z-index: 1;
-        background: linear-gradient(180deg, #93c5fd, var(--primary));
-        box-shadow: 0 14px 28px rgba(96, 165, 250, 0.35);
-        padding: 1rem;
-        font-size: 1.05rem;
-      }
-      #cancel-edit-btn {
-        background: rgba(17, 24, 39, 0.95);
-      }
+    @media (max-width: 800px) {
       .log-table-wrap {
         overflow: visible;
       }
@@ -246,6 +228,28 @@
         min-height: 2.5rem;
       }
     }
+
+    @media (max-width: 640px) {
+      .metrics-grid { grid-template-columns: 1fr; }
+      .form-actions {
+        flex-direction: column;
+      }
+      .form-actions .btn {
+        width: 100%;
+      }
+      #submit-btn {
+        position: sticky;
+        bottom: 0.75rem;
+        z-index: 1;
+        background: linear-gradient(180deg, #93c5fd, var(--primary));
+        box-shadow: 0 14px 28px rgba(96, 165, 250, 0.35);
+        padding: 1rem;
+        font-size: 1.05rem;
+      }
+      #cancel-edit-btn {
+        background: rgba(17, 24, 39, 0.95);
+      }
+    }
   </style>
 </head>
 <body>
@@ -266,6 +270,7 @@
 
     <section id="view-log">
       <form id="tx-form" class="card">
+        <h2 id="tx-form-heading" tabindex="-1">Log Transaction</h2>
         <div class="form-group">
           <label for="tx-type">Type</label>
           <select id="tx-type" required>
@@ -292,10 +297,11 @@
         </div>
 
         <div class="form-group">
-          <label for="tx-note">Note (Optional)</label>
+          <label for="tx-note">Item / description (Optional)</label>
           <input type="text" id="tx-note" placeholder="e.g. Shoppers - protein powder" />
         </div>
 
+        <p id="edit-storage-note" class="hidden" style="color: var(--text-muted); font-size: 0.875rem; margin-bottom: 1rem;">Edits are saved to Google Sheets after the updated Apps Script is deployed.</p>
         <div class="form-actions">
           <button type="submit" id="submit-btn" class="btn">Save Entry</button>
           <button type="button" id="cancel-edit-btn" class="btn secondary hidden">Cancel Edit</button>
@@ -343,7 +349,7 @@
               <tr>
                 <th>Date</th>
                 <th>Category</th>
-                <th>Note</th>
+                <th>Item</th>
                 <th>Amount</th>
                 <th>Actions</th>
               </tr>
@@ -396,7 +402,7 @@
     </section>
   </main>
 
-  <script src="tx-utils.js"></script>
+  <script src="tx-utils.js?v=2"></script>
   <script src="csv-import.js"></script>
   <script>
     const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyulEmg-gesuCE_5S4jeeOr0kXk2-YZmrTietxFd0mXyAW-NnAhVmBfoIioyr1Dex7rEg/exec";
@@ -408,6 +414,7 @@
     let editingTransactionId = null;
     let sheetTransactions = [];
     let sheetLoaded = false;
+    let sheetSupportsUpdates = false;
     let sheetLoading = false;
     let importInProgress = false;
 
@@ -431,7 +438,7 @@
     }
 
     async function loadDataFromSheet() {
-      if (importInProgress || sheetLoading) {
+      if (importInProgress || sheetLoading || submitBtn.disabled) {
         showStatus('Wait for the current import or sync to finish before refreshing.', 5000);
         return;
       }
@@ -443,6 +450,7 @@
       showStatus("Syncing with Google Sheets...", 0);
       sheetLoading = true;
       sheetLoaded = false;
+      sheetSupportsUpdates = false;
       clearCsvPreview();
 
       try {
@@ -451,6 +459,7 @@
 
         if (result.status === 'success') {
           sheetLoaded = true;
+          sheetSupportsUpdates = result.transactionUpdates === 1;
           sheetTransactions = assignDisplayOrders(result.transactions || []);
           transactions = ensureDisplayOrders(applyTransactionEdits(sheetTransactions));
           budgets = result.budgets || {};
@@ -471,9 +480,10 @@
 
     function populateCategoryDropdown() {
       const select = document.getElementById('tx-category');
+      const selectedCategory = editingTransactionId ? select.value : '';
       select.innerHTML = '';
 
-      const categories = Object.keys(budgets);
+      const categories = getExpenseCategories(budgets);
       const importSelect = document.getElementById('csv-category');
       importSelect.innerHTML = '';
       categories.forEach(cat => {
@@ -482,10 +492,6 @@
         opt.textContent = cat;
         importSelect.appendChild(opt);
       });
-      if (categories.length === 0) {
-        select.innerHTML = '<option value="">No categories found</option>';
-        return;
-      }
 
       categories.forEach(cat => {
         const opt = document.createElement('option');
@@ -494,23 +500,21 @@
         select.appendChild(opt);
       });
 
-      const incomeOpt = document.createElement('option');
-      incomeOpt.value = "Income";
-      incomeOpt.textContent = "Income";
-      select.appendChild(incomeOpt);
-
-    }
-
-    function parseTxDate(value) {
-      if (!value) return null;
-      if (value instanceof Date && !isNaN(value)) return value;
-
-      const s = String(value).trim();
-      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
-      if (m) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
-
-      const d = new Date(s);
-      return isNaN(d.getTime()) ? null : d;
+      if (!categories.some(cat => cat.toLowerCase() === 'income')) {
+        const incomeOpt = document.createElement('option');
+        incomeOpt.value = "Income";
+        incomeOpt.textContent = "Income";
+        select.appendChild(incomeOpt);
+      }
+      if (selectedCategory) {
+        if (!Array.from(select.options).some(option => option.value === selectedCategory)) {
+          const option = document.createElement('option');
+          option.value = selectedCategory;
+          option.textContent = selectedCategory;
+          select.appendChild(option);
+        }
+        select.value = selectedCategory;
+      }
     }
 
     function assignDisplayOrders(list) {
@@ -631,8 +635,7 @@
         csvResult.textContent = 'Choose a different column for date, description, and amount.';
         return;
       }
-      const categories = Object.keys(budgets);
-      const categoryColumn = csvRows[0].findIndex(header => header.trim().toLowerCase() === 'category');
+      const categories = getExpenseCategories(budgets);
       const existing = new Set([...sheetTransactions, ...transactions].map(importMatchKey).filter(Boolean));
       const seen = new Set();
       let invalid = 0;
@@ -645,8 +648,6 @@
           return { error: true, rowNumber: index + 1 };
         }
         const tx = { type: 'Expense', date, amount: sign === 'positive' ? amount : -amount, note, category };
-        const sourceCategory = categoryColumn >= 0 ? row[categoryColumn].trim().toLowerCase() : '';
-        tx.category = categories.find(cat => cat.trim().toLowerCase() === sourceCategory) || category;
         const key = importMatchKey(tx);
         const duplicate = existing.has(key) || seen.has(key);
         seen.add(key);
@@ -724,13 +725,15 @@
 
     document.getElementById('tx-form').addEventListener('submit', async (e) => {
       e.preventDefault();
-      if (importInProgress) {
-        showStatus('Wait for the import to finish before saving.', 5000);
+      if (importInProgress || sheetLoading) {
+        showStatus('Wait for the import or sync to finish before saving.', 5000);
         return;
       }
       const wasEditing = Boolean(editingTransactionId);
       let saveSucceeded = false;
+      let sheetUpdateVerified = false;
       submitBtn.disabled = true;
+      cancelEditBtn.disabled = true;
       submitBtn.textContent = editingTransactionId ? 'Updating...' : 'Saving...';
 
       const entry = normalizeTx({
@@ -746,14 +749,37 @@
           const idx = transactions.findIndex(t => t.id === editingTransactionId);
           if (idx !== -1) {
             const current = transactions[idx];
-            const updated = { ...current, ...entry, id: current.id };
-            transactions[idx] = updated;
-
+            const original = sheetTransactions.find(t => t.id === current.id);
+            if (!sheetLoaded || !sheetSupportsUpdates || !original || !original.sheetRow) {
+              throw new Error('Sheet updates are unavailable. Deploy the updated Apps Script, then refresh and try again.');
+            }
+            await fetch(SCRIPT_URL, {
+              method: 'POST',
+              mode: 'no-cors',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ action: 'update', sheetRow: original.sheetRow, expected: normalizeTx(original), transaction: entry })
+            });
+            const response = await fetch(`${SCRIPT_URL}?verify=${Date.now()}`, { cache: 'no-store' });
+            if (!response.ok) throw new Error('Could not verify the update.');
+            const result = await response.json();
+            if (result.status !== 'success' || result.transactionUpdates !== 1 || !Array.isArray(result.transactions)) {
+              throw new Error('Could not verify the update.');
+            }
+            const saved = result.transactions.find(tx => tx.sheetRow === original.sheetRow);
+            if (!saved || !sameTransactionFields(saved, entry)) {
+              throw new Error('The update was not confirmed. The row may have changed or the request may have failed.');
+            }
+            sheetUpdateVerified = true;
             const state = loadTransactionState();
-            state.edits[current.id] = { type: updated.type, amount: updated.amount, category: updated.category, date: updated.date, note: updated.note };
-            saveTransactionState(state);
-
-            showStatus("✅ Updated transaction");
+            if (Object.prototype.hasOwnProperty.call(state.edits, current.id)) {
+              delete state.edits[current.id];
+              saveTransactionState(state);
+            }
+            sheetTransactions = assignDisplayOrders(result.transactions);
+            transactions = ensureDisplayOrders(applyTransactionEdits(sheetTransactions));
+            budgets = result.budgets || {};
+            populateCategoryDropdown();
+            showStatus("✅ Updated in Google Sheets");
             saveSucceeded = true;
           } else {
             alert('Could not find the transaction to update. Please refresh and try again.');
@@ -786,9 +812,15 @@
         renderDashboard();
         renderTransactionLog();
       } catch (err) {
-        alert('Failed to save transaction. Please check your connection.');
+        console.error('Failed to save transaction:', err);
+        alert(wasEditing
+          ? (sheetUpdateVerified
+            ? 'The sheet was updated, but this browser could not clear its previous local edit. Check browser storage and refresh.'
+            : `${err.message || 'Could not confirm the update.'} Check the sheet before retrying.`)
+          : 'Failed to save transaction. Please check your connection.');
       } finally {
         submitBtn.disabled = false;
+        cancelEditBtn.disabled = false;
         if (wasEditing && saveSucceeded) {
           cancelEdit();
         } else {
@@ -920,8 +952,8 @@
       const ordered = [...filtered].sort((a, b) => (b.logOrder || 0) - (a.logOrder || 0));
       body.innerHTML = ordered.map(tx => `
         <tr>
-          <td data-label="Date">${escapeHTML(tx.date || '-')}</td>
-          <td data-label="Category">${escapeHTML(tx.category || '-')}</td>
+          <td data-label="Date">${escapeHTML(formatLogDate(tx.date))}</td>
+          <td data-label="Category">${escapeHTML(tx.category || 'Uncategorized')}</td>
           <td data-label="Note">${escapeHTML(tx.note || '-')}</td>
           <td data-label="Amount">$${Number(tx.amount || 0).toFixed(2)}</td>
         </tr>
@@ -943,9 +975,9 @@
 
       body.innerHTML = ordered.map(tx => `
         <tr>
-          <td data-label="Date">${escapeHTML(tx.date || '-')}</td>
-          <td data-label="Category">${escapeHTML(tx.category || '-')}</td>
-          <td data-label="Note">${escapeHTML(tx.note || '-')}</td>
+          <td data-label="Date">${escapeHTML(formatLogDate(tx.date))}</td>
+          <td data-label="Category">${escapeHTML(tx.category || 'Uncategorized')}</td>
+          <td data-label="Item">${escapeHTML(tx.note || '-')}</td>
           <td data-label="Amount">$${Number(tx.amount || 0).toFixed(2)}</td>
           <td data-label="Actions">
             <div class="log-actions">
@@ -961,6 +993,7 @@
     }
 
     function startEditTransaction(id) {
+      if (submitBtn.disabled || importInProgress || sheetLoading) return;
       const tx = transactions.find(item => item.id === id);
       if (!tx) return;
 
@@ -974,17 +1007,25 @@
         opt.textContent = tx.category;
         categorySelect.appendChild(opt);
       }
-      categorySelect.value = tx.category || '';
-      document.getElementById('tx-date').value = tx.date || '';
+      categorySelect.value = tx.category || getExpenseCategories(budgets)[0];
+      document.getElementById('tx-date').value = dateInputValue(tx.date);
       document.getElementById('tx-note').value = tx.note || '';
+      document.getElementById('tx-form-heading').textContent = 'Edit Transaction';
+      document.getElementById('edit-storage-note').classList.remove('hidden');
       submitBtn.textContent = 'Update Entry';
       cancelEditBtn.classList.remove('hidden');
       showStatus('Editing transaction', 2000);
-      document.getElementById('tx-form').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      const form = document.getElementById('tx-form');
+      const stickyHeight = document.querySelector('header').offsetHeight + document.querySelector('nav').offsetHeight;
+      const top = form.getBoundingClientRect().top + window.scrollY - stickyHeight - 16;
+      window.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+      document.getElementById('tx-form-heading').focus({ preventScroll: true });
     }
 
     function cancelEdit() {
       editingTransactionId = null;
+      document.getElementById('tx-form-heading').textContent = 'Log Transaction';
+      document.getElementById('edit-storage-note').classList.add('hidden');
       submitBtn.textContent = 'Save Entry';
       cancelEditBtn.classList.add('hidden');
       document.getElementById('tx-form').reset();
