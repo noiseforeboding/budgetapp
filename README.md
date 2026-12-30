@@ -7,15 +7,20 @@ On the Log Transaction page, choose a CSV, select the date, description and amou
 columns, date format, purchase sign and default category, then preview.
 The supplied card-export layout with an account summary above the transaction
 table is supported. Transactions default to Uncategorized; choose another
-default or review and change individual categories. Invalid rows cannot be imported. Credits, possible
-duplicates and descriptions repaired from unquoted commas are unchecked for
-review. Refunds can be imported as negative expenses; leave card payments
-unchecked. Duplicate matching is approximate, so check the sheet as well.
+default or review and change individual categories. Invalid rows cannot be
+imported. Credits and descriptions repaired from unquoted commas are unchecked for review. Refunds
+can be imported as negative expenses; leave card payments unchecked.
+Transactions with the same calendar date, note (ignoring case and surrounding
+whitespace), and amount are skipped even if their categories differ. The sheet
+API does not expose a time of day. Distinct purchases sharing those three fields
+will also be skipped; changing a note can prevent a match.
 
 Selected rows are sent individually to the existing Google Sheets endpoint.
-Its cross-origin response does not confirm whether saves succeeded. Check the
-sheet before retrying, particularly if an import stops partway through. The
-file itself is read locally; only selected transaction fields are sent.
+Duplicate checks are repeated on the server under a lock, so the latest
+`apps-script.js` must be deployed before importing. Its cross-origin response
+does not confirm whether individual saves succeeded. Check the sheet if an
+import stops partway through. The file itself is read locally; only selected
+transaction fields are sent.
 
 ## Google Sheets updates
 

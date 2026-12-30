@@ -102,11 +102,22 @@ function parseImportAmount(value) {
 function importMatchKey(tx) {
   const dateText = String(tx.date || '');
   const date = parseImportDate(dateText.replace(/^(\d{4}-\d{2}-\d{2})T.*$/, '$1'), 'mdy');
+  const note = String(tx.note || '').trim().toLowerCase();
   const amount = Number(tx.amount);
-  if (!date || !Number.isFinite(amount)) return '';
-  return [date, amount.toFixed(2), String(tx.note || '').trim().toLowerCase()].join('|');
+  if (!date || !note || !Number.isFinite(amount)) return '';
+  return JSON.stringify([date, note, amount.toFixed(2)]);
+}
+
+function filterNewTransactions(entries, existing) {
+  const keys = new Set(existing.map(importMatchKey).filter(Boolean));
+  return entries.filter(entry => {
+    const key = importMatchKey(entry);
+    if (!key || keys.has(key)) return false;
+    keys.add(key);
+    return true;
+  });
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = { parseCsv, parseImportDate, parseImportAmount, importMatchKey };
+  module.exports = { parseCsv, parseImportDate, parseImportAmount, importMatchKey, filterNewTransactions };
 }

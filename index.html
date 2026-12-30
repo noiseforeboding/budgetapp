@@ -332,7 +332,7 @@
         </div>
         <div id="csv-result" aria-live="polite" style="margin-top: 1rem;"></div>
         <div id="csv-review" class="hidden">
-          <p style="color: var(--text-muted); font-size: 0.875rem; margin: 1rem 0;">Credits, possible duplicates, and repaired rows are unchecked. Select refunds to record them as negative expenses; leave card payments unchecked to avoid counting them as spending. Review categories before sending.</p>
+          <p style="color: var(--text-muted); font-size: 0.875rem; margin: 1rem 0;">Transactions with the same date, note, and amount are skipped, regardless of category. Credits and repaired rows are unchecked. Select refunds to record them as negative expenses; leave card payments unchecked to avoid counting them as spending. Review categories before sending.</p>
           <div class="log-table-wrap"><table class="log-table">
             <thead><tr><th>Import</th><th>Date</th><th>Description</th><th>Expense</th><th>Category</th><th>Review</th></tr></thead>
             <tbody id="csv-preview-body"></tbody>
@@ -403,7 +403,7 @@
   </main>
 
   <script src="tx-utils.js?v=2"></script>
-  <script src="csv-import.js"></script>
+  <script src="csv-import.js?v=2"></script>
   <script>
     const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyulEmg-gesuCE_5S4jeeOr0kXk2-YZmrTietxFd0mXyAW-NnAhVmBfoIioyr1Dex7rEg/exec";
 
@@ -657,16 +657,17 @@
       body.innerHTML = csvPreview.map((item, index) => {
         if (item.error) return `<tr><td colspan="6">Transaction row ${item.rowNumber}: invalid date, amount, or description; not importable.</td></tr>`;
         const { tx } = item;
-        const warnings = [tx.amount < 0 ? 'Credit' : '', item.duplicate ? 'Possible duplicate' : '', item.repaired ? 'Repaired unquoted comma; verify description' : ''].filter(Boolean).join('; ');
+        const warnings = [tx.amount < 0 ? 'Credit' : '', item.duplicate ? 'Duplicate — skipped' : '', item.repaired ? 'Repaired unquoted comma; verify description' : ''].filter(Boolean).join('; ');
         const categoryOptions = categories.map(cat => `<option value="${escapeHTML(cat)}"${cat === tx.category ? ' selected' : ''}>${escapeHTML(cat)}</option>`).join('');
         return `<tr>
-          <td data-label="Import"><input type="checkbox" class="csv-row-check" data-index="${index}" aria-label="Import transaction row ${item.rowNumber}" ${warnings ? '' : 'checked'}></td>
+          <td data-label="Import"><input type="checkbox" class="csv-row-check" data-index="${index}" aria-label="Import transaction row ${item.rowNumber}" ${item.duplicate ? 'disabled' : ''} ${warnings ? '' : 'checked'}></td>
           <td data-label="Date">${escapeHTML(tx.date)}</td><td data-label="Description">${escapeHTML(tx.note)}</td>
           <td data-label="Expense">$${tx.amount.toFixed(2)}</td>
           <td data-label="Category"><select class="csv-row-category" aria-label="Category for transaction row ${item.rowNumber}">${categoryOptions}</select></td>
           <td data-label="Review">${escapeHTML(warnings || '—')}</td></tr>`;
       }).join('');
-      csvResult.textContent = `${csvPreview.length - invalid} valid rows; ${invalid} invalid rows cannot be imported.`;
+      const duplicates = csvPreview.filter(item => item.duplicate).length;
+      csvResult.textContent = `${csvPreview.length - invalid} valid rows; ${duplicates} duplicates skipped; ${invalid} invalid rows cannot be imported.`;
       csvReview.classList.remove('hidden');
     });
 
@@ -675,7 +676,7 @@
         csvResult.textContent = 'Wait for a successful sheet sync and any transaction save before importing.';
         return;
       }
-      const selected = Array.from(document.querySelectorAll('.csv-row-check:checked')).map(check => ({
+      const selected = Array.from(document.querySelectorAll('.csv-row-check:checked:not(:disabled)')).map(check => ({
         ...csvPreview[Number(check.dataset.index)].tx,
         category: check.closest('tr').querySelector('.csv-row-category').value
       }));
@@ -683,43 +684,62 @@
         csvResult.textContent = 'Select at least one transaction to import.';
         return;
       }
-      if (!confirm(`Send ${selected.length} selected transactions to Google Sheets? The sheet cannot confirm individual saves; check it before retrying.`)) return;
+      if (!confirm(`Send up to ${selected.length} selected transactions to Google Sheets? Matching dates, notes, and amounts will be skipped.`)) return;
       importInProgress = true;
       const controls = Array.from(document.querySelectorAll('#csv-file, #csv-options select, #csv-preview-btn, #csv-review input, #csv-review select, #csv-import-btn'));
       controls.forEach(control => { control.disabled = true; });
       let sent = 0;
-      let failed = false;
+      let completed = false;
+      let message = '';
       try {
-        for (const entry of selected) {
-          csvResult.textContent = `Sending ${sent + 1} of ${selected.length}...`;
+        csvResult.textContent = 'Checking Google Sheets for duplicates...';
+        const response = await fetch(`${SCRIPT_URL}?verify=${Date.now()}`, { cache: 'no-store' });
+        if (!response.ok) throw new Error('Could not check the sheet for duplicates.');
+        const result = await response.json();
+        if (result.status !== 'success' || result.duplicateSafeImports !== 1 || !Array.isArray(result.transactions)) {
+          throw new Error('Duplicate-safe imports are unavailable. Deploy the updated Apps Script and refresh before importing.');
+        }
+        const importable = filterNewTransactions(selected, [...result.transactions, ...applyTransactionEdits(assignTransactionIds(result.transactions))]);
+        const skipped = selected.length - importable.length;
+        for (const entry of importable) {
+          csvResult.textContent = `Sending ${sent + 1} of ${importable.length}...`;
           await fetch(SCRIPT_URL, {
             method: 'POST',
             mode: 'no-cors',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(entry)
+            body: JSON.stringify({ action: 'import', transaction: entry })
           });
-          const signature = getTxSignature(entry);
-          const occurrence = sheetTransactions.reduce((count, tx) => count + (getTxSignature(tx) === signature ? 1 : 0), 0) + 1;
-          const newEntry = { ...entry, id: `tx-${simpleHash(signature)}-${occurrence}`, logOrder: nextLogOrder(sheetTransactions) };
-          sheetTransactions.push(newEntry);
-          transactions.push(newEntry);
           sent += 1;
         }
-      } catch (error) {
-        failed = true;
-        console.error('CSV import request failed:', error);
-      } finally {
-        importInProgress = false;
-        controls.forEach(control => { control.disabled = false; });
-        csvReview.classList.add('hidden');
-        csvRows = null;
-        csvFile.value = '';
-        document.getElementById('csv-options').classList.add('hidden');
+        const refreshedResponse = await fetch(`${SCRIPT_URL}?verify=${Date.now()}`, { cache: 'no-store' });
+        if (!refreshedResponse.ok) throw new Error('Could not refresh the sheet after importing.');
+        const refreshed = await refreshedResponse.json();
+        if (refreshed.status !== 'success' || refreshed.duplicateSafeImports !== 1 || !Array.isArray(refreshed.transactions)) {
+          throw new Error('Could not refresh the sheet after importing.');
+        }
+        sheetTransactions = assignDisplayOrders(refreshed.transactions);
+        transactions = ensureDisplayOrders(applyTransactionEdits(sheetTransactions));
+        budgets = refreshed.budgets || {};
+        populateCategoryDropdown();
         renderDashboard();
         renderTransactionLog();
-        csvResult.textContent = failed
-          ? `Stopped after ${sent} requests. The failed request may also have reached the sheet. Check the sheet before retrying.`
-          : `${sent} requests sent. The sheet did not confirm individual saves; check it before retrying.`;
+        message = `${sent} requests sent; ${skipped} more duplicates skipped before sending. The sheet may have skipped additional matches; check the refreshed log.`;
+        completed = true;
+      } catch (error) {
+        console.error('CSV import request failed:', error);
+        message = `${error.message || 'Import failed.'} ${sent} requests sent; check the sheet before retrying.`;
+      } finally {
+        importInProgress = false;
+        controls.forEach(control => {
+          control.disabled = control.classList.contains('csv-row-check') && Boolean(csvPreview[Number(control.dataset.index)]?.duplicate);
+        });
+        if (completed || sent > 0) {
+          csvReview.classList.add('hidden');
+          csvRows = null;
+          csvFile.value = '';
+          document.getElementById('csv-options').classList.add('hidden');
+        }
+        csvResult.textContent = message;
       }
     });
 
