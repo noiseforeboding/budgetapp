@@ -332,7 +332,11 @@
         </div>
         <div id="csv-result" aria-live="polite" style="margin-top: 1rem;"></div>
         <div id="csv-review" class="hidden">
-          <p style="color: var(--text-muted); font-size: 0.875rem; margin: 1rem 0;">Transactions with the same date, note, and amount are skipped, regardless of category. Credits and repaired rows are unchecked. Select refunds to record them as negative expenses; leave card payments unchecked to avoid counting them as spending. Review categories before sending.</p>
+          <p style="color: var(--text-muted); font-size: 0.875rem; margin: 1rem 0;">Transactions with the same date, note, and amount are skipped, regardless of category. Credits and repaired rows are unchecked. Select all includes these rows: leave card payments unchecked to avoid counting them as spending. Review categories before sending.</p>
+          <div class="form-actions" style="margin-bottom: 1rem;">
+            <button type="button" class="btn secondary" id="csv-select-all">Select all</button>
+            <button type="button" class="btn secondary" id="csv-deselect-all">Deselect all</button>
+          </div>
           <div class="log-table-wrap"><table class="log-table">
             <thead><tr><th>Import</th><th>Date</th><th>Description</th><th>Expense</th><th>Category</th><th>Review</th></tr></thead>
             <tbody id="csv-preview-body"></tbody>
@@ -624,6 +628,15 @@
 
     document.querySelectorAll('#csv-options select').forEach(select => select.addEventListener('change', clearCsvPreview));
 
+    function setCsvSelection(checked) {
+      document.querySelectorAll('#csv-preview-body .csv-row-check:not(:disabled)').forEach(input => {
+        input.checked = checked;
+      });
+    }
+
+    document.getElementById('csv-select-all').addEventListener('click', () => setCsvSelection(true));
+    document.getElementById('csv-deselect-all').addEventListener('click', () => setCsvSelection(false));
+
     document.getElementById('csv-preview-btn').addEventListener('click', () => {
       clearCsvPreview();
       if (!sheetLoaded || sheetLoading) {
@@ -695,7 +708,7 @@
       }
       if (!confirm(`Send up to ${selected.length} selected transactions to Google Sheets? Matching dates, notes, and amounts will be skipped.`)) return;
       importInProgress = true;
-      const controls = Array.from(document.querySelectorAll('#csv-file, #csv-options select, #csv-preview-btn, #csv-review input, #csv-review select, #csv-import-btn'));
+      const controls = Array.from(document.querySelectorAll('#csv-file, #csv-options select, #csv-preview-btn, #csv-review input, #csv-review select, #csv-review button'));
       controls.forEach(control => { control.disabled = true; });
       let sent = 0;
       let attempted = 0;
