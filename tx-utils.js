@@ -67,6 +67,10 @@ function sameTransactionFields(a, b) {
     left.category === right.category && left.amount === right.amount && left.note === right.note;
 }
 
+function countMatchingTransactions(list, entry) {
+  return list.filter(tx => sameTransactionFields(tx, entry)).length;
+}
+
 function assignTransactionIds(list) {
   const seen = new Map();
   return list.map((raw) => {
@@ -103,5 +107,5 @@ function applyTransactionEdits(list) {
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = { formatLogDate, dateInputValue, getExpenseCategories, sameTransactionFields, assignTransactionIds };
+  module.exports = { formatLogDate, dateInputValue, getExpenseCategories, sameTransactionFields, countMatchingTransactions, assignTransactionIds };
 }

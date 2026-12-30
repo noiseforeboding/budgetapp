@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 process.env.TZ = 'America/Toronto';
-const { formatLogDate, dateInputValue, getExpenseCategories, sameTransactionFields, assignTransactionIds } = require('./tx-utils.js');
+const { formatLogDate, dateInputValue, getExpenseCategories, sameTransactionFields, countMatchingTransactions, assignTransactionIds } = require('./tx-utils.js');
 
 test('formats log dates and restores sheet timestamps to date inputs', () => {
   assert.equal(formatLogDate('2026-12-28'), 'Dec 28');
@@ -23,4 +23,6 @@ test('preserves the sheet row and compares exact values when confirming a save',
   assert.equal(sameTransactionFields(tx, { ...tx }), true);
   assert.equal(sameTransactionFields(tx, { ...tx, category: 'food' }), false);
   assert.equal(sameTransactionFields(tx, { ...tx, amount: 5.001 }), false);
+  assert.equal(countMatchingTransactions([tx, { ...tx, category: 'Other' }], tx), 1);
+  assert.equal(countMatchingTransactions([tx, { ...tx }], tx), 2);
 });

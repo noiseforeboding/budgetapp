@@ -17,16 +17,18 @@ will also be skipped; changing a note can prevent a match.
 
 Selected rows are sent individually to the existing Google Sheets endpoint.
 Duplicate checks are repeated on the server under a lock, so the latest
-`apps-script.js` must be deployed before importing. Its cross-origin response
-does not confirm whether individual saves succeeded. Check the sheet if an
-import stops partway through. The file itself is read locally; only selected
-transaction fields are sent.
+`apps-script.js` must be deployed before importing. The app reads the sheet
+back after sending and reports any transactions it cannot find. Cross-origin
+responses cannot confirm individual saves; if a save cannot be verified or an
+import stops partway through, check the sheet before retrying. The file itself
+is read locally; only selected transaction fields are sent.
 
 ## Google Sheets updates
 
 Replace the existing Apps Script code with `apps-script.js`, set
 `SPREADSHEET_ID` to your existing spreadsheet ID, and deploy a new version of
-the existing web app. Keep the existing web app URL and access settings. Back up
+the existing web app (Deploy > Manage deployments > Edit > New version >
+Deploy). Keep the existing web app URL and access settings. Back up
 the sheet and script first. The web app's access settings determine who can read
 and edit its transactions; do not make it public unless that is intended.
 
